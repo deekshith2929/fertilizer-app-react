@@ -7,8 +7,7 @@ const clean = value => String(value ?? '').trim();
 const headerKey = value => clean(value).toLowerCase().replace(/[^a-z0-9]/g, '');
 const aliases = {
   tradeName: ['product', 'productname', 'item', 'itemname', 'tradename', 'brand', 'description', 'materialdescription'],
-  technicalName: ['technicalname', 'molecule', 'activeingredient', 'genericname'],
-  composition: ['composition', 'formulation', 'formulationtype'],
+  technicalName: ['technicalname', 'molecule', 'activeingredient', 'genericname', 'composition', 'formulation', 'formulationtype'],
   productUnit: ['productunit', 'technicalunit', 'formulationunit'],
   packSize: ['packsize', 'size', 'packing', 'pack', 'weight', 'volume'],
   priceExclGst: ['priceexclgst', 'priceexcludinggst', 'price', 'rate', 'dealerprice', 'dealerrate', 'netrate', 'basicrate'],
@@ -37,8 +36,10 @@ function rowsToRecords(rows, fileName, sheetName) {
     _id: `${fileName}-${sheetName}-${index}`,
     sourceFile: fileName, sourceSheet: sheetName, sourceRow: index + 2,
     tradeName: clean(row[mapping.tradeName]),
-    technicalName: clean(row[mapping.technicalName]),
-    composition: clean(row[mapping.composition]),
+    technicalName: mergeTechnicalName(
+      clean(row[mapping.technicalName]),
+      clean(row[headers.find(header => ['composition', 'formulation', 'formulationtype'].includes(headerKey(header)))]),
+    ),
     productUnit: clean(row[mapping.productUnit]).toUpperCase(),
     packSize: clean(row[mapping.packSize]),
     packUnit: clean(row[mapping.packUnit]).toUpperCase(),
@@ -50,6 +51,12 @@ function rowsToRecords(rows, fileName, sheetName) {
     mapping, raw: row,
     status: 'needs-review'
   })).filter(r => r.tradeName || r.technicalName || r.priceExclGst !== '' || r.priceInclGst !== '' || r.mrp !== '');
+}
+
+function mergeTechnicalName(technicalName, legacyNamePart) {
+  if (!technicalName) return legacyNamePart;
+  if (!legacyNamePart || technicalName.toLowerCase().includes(legacyNamePart.toLowerCase())) return technicalName;
+  return `${technicalName} ${legacyNamePart}`;
 }
 export async function parseFiles(files) {
   const records = [];
@@ -72,7 +79,7 @@ export async function parseFiles(files) {
         }
         // PDF layouts vary significantly. Preserve extracted text for manual review rather than guessing columns.
         records.push({ _id: `${file.name}-pdf`, sourceFile: file.name, sourceSheet: 'PDF text', sourceRow: 1,
-          tradeName: '', technicalName: '', composition: '', productUnit: '', packSize: '', packUnit: '', priceExclGst: '', priceInclGst: '', gst: '', mrp: '', comments: '', status: 'needs-review',
+          tradeName: '', technicalName: '', productUnit: '', packSize: '', packUnit: '', priceExclGst: '', priceInclGst: '', gst: '', mrp: '', comments: '', status: 'needs-review',
           pdfText: text.slice(0, 50000), note: 'PDF text extracted; map/structure this document before approval.' });
       } else errors.push(`${file.name}: unsupported file type`);
     } catch (error) { errors.push(`${file.name}: ${error.message}`); }
@@ -83,7 +90,6 @@ export async function parseFiles(files) {
 export const IMPORT_TEMPLATE_HEADERS = Object.freeze([
   'Product',
   'Technical Name',
-  'Composition',
   'Product Unit',
   'Pack Size',
   'Pack Unit',

@@ -48,7 +48,7 @@ npm run build
 8. Copy the deployed Web App URL into `.env.local` as `VITE_API_URL=...` and the OAuth client ID as `VITE_GOOGLE_CLIENT_ID=...`. Restart Vite after changing `.env.local`.
 9. Run the React app, sign in with the allowlisted account, and test the `authenticate` action before enabling other operations.
 
-**Security notes:** The React app never decides whether an email is authorized. Apps Script validates the Google ID token (audience, issuer, expiry and verified email) with Google's tokeninfo endpoint on every API request, then checks the `AuthorizedUsers` sheet. Only ADMIN can approve/replacement and hard-delete operations; USER can read. The OAuth Client ID is not a secret. Never place a client secret, service-account key or shared API secret in React. For higher-scale production, use a dedicated backend with Google's official token-verification library rather than relying on Apps Script/tokeninfo. Test browser CORS/redirect behaviour with your exact deployment and hosting origin before using real data.
+**Security notes:** The React app never decides whether an email is authorized. When login is required, Apps Script validates the Google ID token (audience, issuer, expiry and verified email) with Google's tokeninfo endpoint on every API request, then checks the `AuthorizedUsers` sheet. Only ADMIN can sync products or delete price lists. Setting `LOGIN_REQUIRED` to `FALSE` makes read data public; setting `HIDE_IMPORT_APPROVAL_DIRECT_URL` to `FALSE` also allows anyone to approve and replace a company's price list without signing in. These settings expose destructive price-list changes to anyone who can reach the endpoint; USER accounts still cannot approve/replace. The OAuth Client ID is not a secret. Never place a client secret, service-account key or shared API secret in React. For higher-scale production, use a dedicated backend with Google's official token-verification library rather than relying on Apps Script/tokeninfo. Test browser CORS/redirect behaviour with your exact deployment and hosting origin before using real data.
 
 Create `.env.local` in the project root (do not commit it):
 
@@ -57,7 +57,19 @@ VITE_API_URL=https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec
 VITE_GOOGLE_CLIENT_ID=YOUR_WEB_CLIENT_ID.apps.googleusercontent.com
 ```
 
-After changing Apps Script code, create a new deployment version or edit the existing deployment to use the new version. After deploying, run `setupSheets()` once: it aligns existing tabs to the declared column order without dropping extra columns, and copies legacy `price` values into `priceExclGst` where that field is empty.
+After changing Apps Script code, create a new deployment version or edit the existing deployment to use the new version. After deploying, run `setupSheets()` once: it creates the `Config` tab, initializes `LOGIN_REQUIRED` and `HIDE_IMPORT_APPROVAL_DIRECT_URL` to `TRUE` if missing, aligns existing tabs to the declared column order without dropping extra columns, and copies legacy `price` values into `priceExclGst` where that field is empty. To allow unauthenticated, read-only access, change the Config row to `LOGIN_REQUIRED | FALSE`. Use `TRUE` (or any value other than `FALSE`) to require sign-in; a missing setting defaults to `TRUE`.
+
+The `Config` tab uses the headers `configKey` and `configValue`. Set `HIDE_IMPORT_APPROVAL_DIRECT_URL | TRUE` to hide Import & Approval from unauthenticated users (default), or `HIDE_IMPORT_APPROVAL_DIRECT_URL | FALSE` to show the page and enable guest approval/replacement. This is intentionally public write access when combined with `LOGIN_REQUIRED | FALSE`. These settings are read from Apps Script before the app renders.
+
+## Deploying the frontend to Netlify
+
+1. Connect the project repository in Netlify. Use `npm run build` as the build command and `dist` as the publish directory. Netlify can install dependencies from the committed `package-lock.json`.
+2. In **Site configuration → Environment variables**, add `VITE_API_URL` (the deployed Apps Script Web App URL ending in `/exec`) and `VITE_GOOGLE_CLIENT_ID` (the Google OAuth Web client ID). These are Vite build-time variables; trigger a new deploy after adding or changing them. Do not upload `.env.local`; it is ignored by Git.
+3. In Google Cloud Console, add the Netlify site origin (and any custom domain origin) to **Authorized JavaScript origins** for the OAuth Web client. Keep `http://localhost:5173` for local development if needed.
+4. Deploy the latest Apps Script version separately. Its Web App must be reachable by the frontend. Set the spreadsheet Config rows to `LOGIN_REQUIRED | FALSE` and `HIDE_IMPORT_APPROVAL_DIRECT_URL | FALSE` if guest import and approval are intended.
+5. Test the live Netlify URL: load the app, check company/catalog/price data, upload an import, and verify an approval updates the spreadsheet. If browser requests to Apps Script fail with a CORS/network error, Netlify does not proxy those requests; a backend/API proxy with appropriate CORS handling will be needed.
+
+**Public approval warning:** With both Config values set to `FALSE`, anyone who can access the Netlify site can approve and replace a company's active price list through the public Apps Script endpoint. Do not use this configuration for sensitive production data unless unrestricted public price-list changes are explicitly intended.
 
 ## Current starter implementation
 
@@ -67,27 +79,19 @@ After changing Apps Script code, create a new deployment version or edit the exi
 - Mobile drawer, mobile bottom navigation, responsive page spacing and horizontal scrolling for wide import tables.
 - Multi-file Excel/PDF picker.
 - Excel `.xlsx` / `.xls` parsing across all worksheets using SheetJS.
-- The import page provides a downloadable Excel template with `Product`, `Technical Name`, `Composition`, `Product Unit`, `Pack Size`, `Pack Unit`, `Price Excl GST`, `Price Incl GST`, `GST %`, `MRP` and `Comments` columns. Product and at least one price are required for approval; pack units should be `ML`, `LTR`, `GM` or `KG`.
+- The import page provides a downloadable Excel template with `Product`, `Technical Name`, `Product Unit`, `Pack Size`, `Pack Unit`, `Price Excl GST`, `Price Incl GST`, `GST %`, `MRP` and `Comments` columns. Product, Technical Name and at least one price are required for approval; pack units should be `ML`, `LTR`, `GM` or `KG`.
+- Product identity is stored in one `technicalName` field. When upgrading an existing spreadsheet, deploy the latest Apps Script and run `setupSheets()` once; it merges any old Products-sheet composition values into Technical Name and removes that legacy column.
 - The import company selector loads active `companyId` / `companyName` rows from the `Companies` sheet via `listCompanies`; add companies there with `active` set to `TRUE`.
 - PDF text extraction using PDF.js. PDF table-to-column mapping is not guessed; extracted text is exposed for review.
 - Editable import preview for trade name, technical name, pack size, pack unit, prices including/excluding GST, GST, MRP and comments.
 - Import review supports selecting visible rows individually or all at once and discarding selected rows from the current batch before approval. Discarding does not add products to a permanent exclusion list.
+- Product Catalogue and Price Comparison load Products, active CompanyPrices and Companies from the live Apps Script API. Product Catalogue can backfill missing Products rows from active price links and saved import details.
+- Overview summarizes active companies, current prices, priced products and recent effective prices. Companies lists configured companies and active price counts; deleting a company price list permanently removes its active prices, history and import records while retaining the company entry. Price History provides searchable, company-filterable approved price snapshots; deploy the latest Apps Script to enable its `listPriceHistory` action.
 - Basic fuzzy filtering of extracted rows.
 - Approval action wired to a configurable API adapter; requires a protected API configuration.
 
-## Remaining implementation before production
-
-1. Complete live company management, product catalogue and price-data screens.
-2. Finish end-to-end Google OAuth/API deployment testing, including browser CORS and token expiry handling.
-3. Implement company-specific column mappings and robust PDF table extraction/OCR for scanned PDFs.
-4. Add import review classifications: new, changed, unchanged, discontinued and uncertain technical match.
-5. Implement rollback-safe batch approval with permanent price snapshots.
-6. Implement company-wise hard delete covering active prices, entire price history and associated import records, with confirmation and strict company scoping.
-7. Implement catalogue, comparison, history and company management screens.
-8. Add tests, validation, audit/security checks and deployment configuration.
-
 ## Suggested spreadsheet tabs
 
-`AuthorizedUsers`, `Companies`, `Products`, `CompanyPrices`, `PriceHistory`, `ImportBatches`, `ImportDetails`.
+`Config`, `AuthorizedUsers`, `Companies`, `Products`, `CompanyPrices`, `PriceHistory`, `ImportBatches`, `ImportDetails`.
 
 Company price lists should be stored as versioned batches. A new approved batch replaces only that company's active list while the prior approved list is copied into permanent history. Hard deletion must remove every row belonging to the selected company from active prices, history and associated import records; do not delete shared product master rows if other companies still reference them.

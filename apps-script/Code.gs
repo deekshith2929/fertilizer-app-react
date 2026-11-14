@@ -15,9 +15,10 @@ const SPREADSHEET_ID = '1FRwKOmD_61o-qt2s6bbUaO9bdBsCm-g_diu7uUYvYEk';
 const GOOGLE_CLIENT_ID = '830642269391-rkud28539q4jct107oo9s17vu6fbsll5.apps.googleusercontent.com';
 
 const TABS = {
+  Config: ['configKey', 'configValue'],
   AuthorizedUsers: ['email', 'role', 'status', 'createdAt'],
   Companies: ['companyId', 'companyName', 'active'],
-  Products: ['productId', 'technicalName', 'composition', 'unit'],
+  Products: ['productId', 'technicalName', 'unit'],
  CompanyPrices: [
    'recordId', 'companyId', 'productId', 'tradeName',
    'packSize', 'packUnit', 'price', 'gst', 'mrp',
@@ -35,13 +36,29 @@ const TABS = {
 };
 
 function doGet() {
-  return json_({ ok: true, data: { service: 'Fertilizer Price Desk API', version: '0.2.0', authRequired: true } });
+  return json_({ ok: true, data: { service: 'Fertilizer Price Desk API', version: '0.2.0', authRequired: isLoginRequired_() } });
 }
 
 function doPost(e) {
   try {
     const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
-    const user = authenticateRequest_(body.idToken);
+    if (body.action === 'getAppConfig') {
+      return json_({
+        ok: true,
+        data: {
+          loginRequired: isLoginRequired_(),
+          hideImportApprovalDirectUrl: isConfigEnabled_('HIDE_IMPORT_APPROVAL_DIRECT_URL', true)
+        }
+      });
+    }
+    const loginRequired = isLoginRequired_();
+    let user;
+    if (body.idToken) {
+      user = authenticateRequest_(body.idToken);
+    } else {
+      if (loginRequired) throw new Error('Google sign-in is required.');
+      user = { email: '', role: 'GUEST' };
+    }
     let data;
     switch (body.action) {
       case 'authenticate':
@@ -53,8 +70,24 @@ function doPost(e) {
       case 'listCompanyPrices':
         data = readRows_('CompanyPrices').filter(r => isTrue_(r.active));
         break;
-      case 'replaceCompanyPrices':
+      case 'listPriceHistory':
+        data = readRows_('PriceHistory');
+        break;
+      case 'getProductCatalog':
+        data = getProductCatalog_();
+        break;
+      case 'syncMissingProducts':
         requireAdmin_(user);
+        data = syncMissingProducts_();
+        break;
+      case 'replaceCompanyPrices':
+        if (user.role === 'GUEST') {
+          if (loginRequired || isConfigEnabled_('HIDE_IMPORT_APPROVAL_DIRECT_URL', true)) {
+            throw new Error('Guest price-list approval is disabled by application configuration.');
+          }
+        } else {
+          requireAdmin_(user);
+        }
         data = replaceCompanyPrices_(body);
         break;
       case 'deleteCompanyPriceList':
@@ -77,10 +110,44 @@ function setupSheets() {
     let sheet = ss.getSheetByName(name) || ss.insertSheet(name);
     ensureSheetSchema_(sheet, TABS[name]);
   });
+  ensureConfigDefaults_(ss.getSheetByName('Config'));
+  migrateLegacyProducts_(ss.getSheetByName('Products'));
   migrateLegacyPrices_(ss.getSheetByName('CompanyPrices'));
   migrateLegacyPrices_(ss.getSheetByName('PriceHistory'));
   Logger.log('Initialized spreadsheet: ' + ss.getUrl());
   Logger.log('Tabs: ' + ss.getSheets().map(s => s.getName()).join(', '));
+}
+
+function ensureConfigDefaults_(sheet) {
+  const rows = readRows_('Config');
+  const keys = new Set(rows.map(row => String(row.configKey || '').trim().toUpperCase()));
+  const defaults = [
+    ['LOGIN_REQUIRED', 'TRUE'],
+    ['HIDE_IMPORT_APPROVAL_DIRECT_URL', 'TRUE']
+  ];
+  const missing = defaults
+    .filter(([key]) => !keys.has(key))
+    .map(([configKey, configValue]) => ({ configKey, configValue }));
+  appendRows_(sheet, TABS.Config, missing);
+}
+
+function isLoginRequired_() {
+  return isConfigEnabled_('LOGIN_REQUIRED', true);
+}
+
+function isConfigEnabled_(key, defaultValue) {
+  const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  const sheet = ss.getSheetByName('Config');
+  if (!sheet || sheet.getLastRow() < 2) return defaultValue;
+  const rows = readRows_('Config');
+  const setting = rows.find(row => String(row.configKey || '').trim().toUpperCase() === key);
+  if (!setting) return defaultValue;
+  const configValue = setting.configValue === null || setting.configValue === undefined
+    ? ''
+    : String(setting.configValue).trim().toUpperCase();
+  if (configValue === 'TRUE') return true;
+  if (configValue === 'FALSE') return false;
+  return defaultValue;
 }
 
 function ensureSheetSchema_(sheet, expectedHeaders) {
@@ -247,6 +314,32 @@ function replaceCompanyPrices_(body) {
   }
 }
 
+function migrateLegacyProducts_(sheet) {
+  const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(String);
+  const technicalNameCol = headers.indexOf('technicalName');
+  const legacyNameCol = headers.indexOf('composition');
+  if (technicalNameCol < 0 || legacyNameCol < 0) return;
+
+  if (sheet.getLastRow() > 1) {
+    const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, headers.length).getValues();
+    rows.forEach((row, index) => {
+      const mergedName = mergeProductName_(row[technicalNameCol], row[legacyNameCol]);
+      if (mergedName !== String(row[technicalNameCol] || '')) {
+        sheet.getRange(index + 2, technicalNameCol + 1).setValue(mergedName);
+      }
+    });
+  }
+  sheet.deleteColumn(legacyNameCol + 1);
+}
+
+function mergeProductName_(technicalName, legacyNamePart) {
+  const name = String(technicalName || '').trim();
+  const legacyPart = String(legacyNamePart || '').trim();
+  if (!name) return legacyPart;
+  if (!legacyPart || name.toLowerCase().includes(legacyPart.toLowerCase())) return name;
+  return name + ' ' + legacyPart;
+}
+
 function getHeaders_(sheet, expectedHeaders) {
   if (!sheet || !sheet.getLastRow() || !sheet.getLastColumn()) {
     throw new Error('A required sheet or header row is missing. Run setupSheets() first.');
@@ -271,14 +364,12 @@ function validateImportRecord_(record) {
     throw new Error('Every approved record must have a product name and at least one valid non-negative price.');
   }
   const technicalName = String(record.technicalName || '').trim();
-  const composition = String(record.composition || '').trim();
-  if (!technicalName && !composition) {
-    throw new Error('Every approved record must include a technical name or composition to create its Products entry.');
+  if (!technicalName) {
+    throw new Error('Every approved record must include a technical name to create its Products entry.');
   }
   return {
     tradeName: tradeName,
     technicalName: technicalName,
-    composition: composition,
     productUnit: String(record.productUnit || '').trim(),
     packSize: optionalNonNegativeNumber_(record.packSize, 'Pack size'),
     packUnit: String(record.packUnit || '').trim(),
@@ -299,11 +390,10 @@ function getProductIndex_(sheet, headers) {
   const values = sheet.getDataRange().getValues();
   const index = {};
   const technicalNameCol = headers.indexOf('technicalName');
-  const compositionCol = headers.indexOf('composition');
   const unitCol = headers.indexOf('unit');
   const idCol = headers.indexOf('productId');
   values.slice(1).forEach(row => {
-    const key = productKey_(row[technicalNameCol], row[compositionCol], row[unitCol]);
+    const key = productKey_(row[technicalNameCol], row[unitCol]);
     if (key && row[idCol]) index[key] = row[idCol];
   });
   return index;
@@ -311,7 +401,7 @@ function getProductIndex_(sheet, headers) {
 
 function findOrCreateProductId_(record, productIndex, productRows) {
   const unit = record.productUnit || record.packUnit;
-  const key = productKey_(record.technicalName, record.composition, unit);
+  const key = productKey_(record.technicalName, unit);
   if (!key) return '';
   if (productIndex[key]) return productIndex[key];
 
@@ -320,15 +410,14 @@ function findOrCreateProductId_(record, productIndex, productRows) {
   productRows.push({
     productId: productId,
     technicalName: record.technicalName,
-    composition: record.composition,
     unit: unit
   });
   return productId;
 }
 
-function productKey_(technicalName, composition, unit) {
-  const values = [technicalName, composition, unit].map(value => String(value || '').trim().toLowerCase());
-  if (!values[0] && !values[1]) return '';
+function productKey_(technicalName, unit) {
+  const values = [technicalName, unit].map(value => String(value || '').trim().toLowerCase());
+  if (!values[0]) return '';
   return JSON.stringify(values);
 }
 
@@ -336,10 +425,155 @@ function rowFromValues_(headers, values) {
   return headers.map(header => Object.prototype.hasOwnProperty.call(values, header) ? values[header] : '');
 }
 
+function rowWithOverrides_(headers, row, values) {
+  return headers.map((header, index) =>
+    Object.prototype.hasOwnProperty.call(values, header) ? values[header] : row[index]
+  );
+}
+
 function appendRows_(sheet, headers, rows) {
   if (!rows.length) return;
   const values = rows.map(row => rowFromValues_(headers, row));
   sheet.getRange(sheet.getLastRow() + 1, 1, values.length, headers.length).setValues(values);
+}
+
+function getProductCatalog_() {
+  const products = readRows_('Products');
+  const prices = readRows_('CompanyPrices').filter(row => isTrue_(row.active));
+  const companies = readRows_('Companies');
+  const companiesById = {};
+  companies.forEach(company => { companiesById[String(company.companyId)] = company.companyName; });
+  const productsById = {};
+  products.forEach(product => { productsById[String(product.productId)] = product; });
+  const catalog = {};
+  prices.forEach(price => {
+    const productId = String(price.productId || '');
+    const product = productsById[productId] || {};
+    const key = productId || String(price.recordId);
+    if (!catalog[key]) {
+      catalog[key] = {
+        productId: productId,
+        technicalName: product.technicalName || '',
+        unit: product.unit || '',
+        tradeNames: [],
+        prices: [],
+        productEntryMissing: Boolean(productId && !productsById[productId])
+      };
+    }
+    if (price.tradeName && catalog[key].tradeNames.indexOf(price.tradeName) < 0) {
+      catalog[key].tradeNames.push(price.tradeName);
+    }
+    catalog[key].prices.push({
+      recordId: price.recordId,
+      companyId: price.companyId,
+      companyName: companiesById[String(price.companyId)] || String(price.companyId || ''),
+      tradeName: price.tradeName || '',
+      packSize: price.packSize,
+      packUnit: price.packUnit || '',
+      price: price.price,
+      priceExclGst: price.priceExclGst === '' || price.priceExclGst === undefined ? price.price : price.priceExclGst,
+      priceInclGst: price.priceInclGst,
+      gst: price.gst,
+      mrp: price.mrp,
+      comments: price.comments || ''
+    });
+  });
+  const items = Object.keys(catalog).map(key => catalog[key]);
+  return {
+    items: items,
+    missingProductCount: items.filter(item => item.productEntryMissing).length
+  };
+}
+
+function syncMissingProducts_() {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+    const productSheet = ss.getSheetByName('Products');
+    const productHeaders = getHeaders_(productSheet, TABS.Products);
+    const priceRows = readRows_('CompanyPrices').filter(row => isTrue_(row.active));
+    const importDetails = readRows_('ImportDetails');
+    const detailsByBatch = {};
+    importDetails.forEach(detail => {
+      const batchId = String(detail.batchId || '');
+      if (!detailsByBatch[batchId]) detailsByBatch[batchId] = [];
+      detailsByBatch[batchId].push(detail);
+    });
+    Object.keys(detailsByBatch).forEach(batchId => {
+      detailsByBatch[batchId].sort((a, b) => Number(a.sourceRow || 0) - Number(b.sourceRow || 0));
+    });
+    const priceIndexByBatch = {};
+    const existing = {};
+    readRows_('Products').forEach(product => {
+      if (product.productId) existing[String(product.productId)] = product;
+    });
+
+    const toAppend = [];
+    const toUpdate = [];
+    priceRows.forEach(price => {
+      const batchId = String(price.batchId || '');
+      const priceIndex = priceIndexByBatch[batchId] || 0;
+      priceIndexByBatch[batchId] = priceIndex + 1;
+      const details = (detailsByBatch[batchId] || [])[priceIndex];
+      const productId = String(price.productId || '');
+      if (!productId) return;
+      const fields = productFieldsFromDetails_(details);
+
+      if (!existing[productId]) {
+        const values = {
+          productId: productId,
+          technicalName: fields.technicalName,
+          unit: fields.unit
+        };
+        toAppend.push(values);
+        existing[productId] = values;
+      } else {
+        const product = existing[productId];
+        const updates = {
+          technicalName: product.technicalName || fields.technicalName,
+          unit: product.unit || fields.unit
+        };
+        if (updates.technicalName !== (product.technicalName || '') ||
+            updates.unit !== (product.unit || '')) {
+          const sheetValues = productSheet.getDataRange().getValues();
+          const idCol = productHeaders.indexOf('productId');
+          const rowIndex = sheetValues.findIndex((row, index) => index > 0 && String(row[idCol]) === productId);
+          if (rowIndex > 0) toUpdate.push({ row: rowIndex + 1, values: updates });
+          existing[productId] = Object.assign({}, product, updates);
+        }
+      }
+    });
+    appendRows_(productSheet, productHeaders, toAppend);
+    toUpdate.forEach(update => {
+      productHeaders.forEach((header, index) => {
+        if (Object.prototype.hasOwnProperty.call(update.values, header)) {
+          productSheet.getRange(update.row, index + 1).setValue(update.values[header]);
+        }
+      });
+    });
+    return { created: toAppend.length, updated: toUpdate.length };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function productFieldsFromDetails_(detail) {
+  if (!detail || !detail.rawJson) return { technicalName: '', unit: '' };
+  const raw = JSON.parse(detail.rawJson);
+  const values = {};
+  Object.keys(raw).forEach(key => { values[String(key).toLowerCase().replace(/[^a-z0-9]/g, '')] = raw[key]; });
+  const read = aliases => {
+    const key = aliases.find(alias => values[alias] !== undefined && String(values[alias]).trim() !== '');
+    return key ? String(values[key]).trim() : '';
+  };
+  return {
+    technicalName: mergeProductName_(
+      read(['technicalname', 'molecule', 'activeingredient', 'genericname']),
+      read(['composition', 'formulation', 'formulationtype'])
+    ),
+    unit: read(['productunit', 'technicalunit', 'formulationunit'])
+  };
 }
 
 /** Permanently deletes the selected company's active prices and full price/import history. */
