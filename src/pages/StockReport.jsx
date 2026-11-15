@@ -239,7 +239,13 @@ export default function StockReportPage() {
           </fieldset>}
         </div>
         <div className="stockListHeading"><h3>{reportType} technical names</h3><span className="countPill">{rows.filter(row => row.productId).length} selected</span></div>
-        <div className="stockEntryColumns"><span>Technical name</span><span>O/P Balance</span><span>Receipts</span><span>Sales</span><span></span></div>
+        <div className="stockEntryColumns">
+          <span>Technical name</span>
+          <span>Opening Balance</span>
+          <span>Received</span>
+          <span>Sales</span>
+          <span></span>
+        </div>
         {loading && <p className="catalogState"><RefreshCw className="spin" size={15}/> Loading {reportType.toLowerCase()} products…</p>}
         {!loading && technicalOptions.length === 0 && <p className="catalogState">No saved technical names are available for {reportType}. You can still add a runtime name below.</p>}
         {rows.map((row, index) => <div className="stockEntryRow" key={row.id}>
@@ -264,15 +270,20 @@ export default function StockReportPage() {
               onChange={event => updateRow(row.id, { runtimeName: event.target.value })}
             />}
           </label>
-          {['opening', 'receipts', 'sales'].map(field => <input
+          {[
+            ['opening', 'Opening balance'],
+            ['receipts', 'Received'],
+            ['sales', 'Sales']
+          ].map(([field, label]) => <input
             key={field}
-            aria-label={`${field} for product ${index + 1}`}
+            aria-label={`${label} for technical name ${index + 1}`}
             className="stockQuantityInput"
             type="number"
             inputMode="decimal"
             min="0"
             step="0.01"
-            placeholder="0.00"
+            placeholder={label}
+            title={label}
             value={row[field]}
             onChange={event => updateQuantity(row.id, field, event.target.value)}
           />)}
