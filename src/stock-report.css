@@ -1,0 +1,46 @@
+.stockReportPage{display:grid;gap:16px}
+.stockReportControls{margin:0}
+.stockReportTabs{display:flex;gap:7px;overflow-x:auto;padding:0 0 10px;border-bottom:1px solid #e8ebef;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.stockReportTabs::-webkit-scrollbar{display:none}
+.stockReportTabs button{flex:0 0 auto;min-height:36px;padding:8px 13px;border:1px solid #e6eaed;border-radius:20px;background:#fff;color:#6d7985;font:600 11px 'DM Sans';white-space:nowrap;cursor:pointer}
+.stockReportTabs button.chosen{border-color:#d7e9dc;background:#edf6f0;color:#237344}
+.stockReportFields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.stockReportFields>label{display:grid;gap:7px;color:#687582;font-size:11px;font-weight:700}
+.stockReportFields input,.stockReportFields select,.stockProductSelect select,.stockQuantityInput{width:100%;min-width:0;height:41px;padding:8px 10px;border:1px solid #dfe4e9;border-radius:7px;background:#fff;color:#344250;font:12px 'DM Sans'}
+.stockImageOptions{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:2px 0 0;padding:0;border:0}
+.stockImageOptions legend{grid-column:1/-1;margin-bottom:1px;color:#687582;font-size:11px;font-weight:700}
+.stockImageCard{display:grid;align-content:start;gap:9px;min-width:0;padding:11px;border:1px solid #e1e7e4;border-radius:8px;background:#fff;color:#526174;font-size:11px}
+.stockImageCard.selected{border-color:#77ad89;background:#f5faf7;box-shadow:0 0 0 1px #77ad89}
+.stockImageCard>span{display:flex;align-items:center;gap:7px;font-weight:700}
+.stockImageCard>span input{width:auto;height:auto;margin:0;accent-color:#267748}
+.stockImageCard>input[type=file]{height:auto;padding:0;border:0;font-size:10px}
+.stockImageCard small{color:#87929d;font-size:9px;overflow-wrap:anywhere}
+.stockListHeading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:22px}
+.stockListHeading h3,.stockOutputToolbar h3{margin:0;font:800 13px Manrope}
+.stockEntryColumns,.stockEntryRow{display:grid;grid-template-columns:minmax(180px,2fr) repeat(3,minmax(90px,1fr)) 24px;gap:8px;align-items:center}
+.stockEntryColumns{padding:10px 0 4px;color:#87929d;font-size:9px;font-weight:700}
+.stockEntryRow{padding:7px 0;border-bottom:1px solid #edf0f2}
+.stockProductSelect{display:grid;gap:5px;min-width:0}
+.stockProductSelect select{font-size:11px}
+.stockProductSelect .stockRuntimeName{display:block;width:100%;min-width:0;box-sizing:border-box;height:36px;padding:6px 8px;border:1px solid #dfe4e9;border-radius:7px;background:#fff;color:#344250;font:11px 'DM Sans'}
+.stockProductSelect.runtimeSelected{align-self:stretch}
+.stockQuantityInput{text-align:right;font-variant-numeric:tabular-nums}
+.stockRemoveRow{width:26px;height:26px;border:1px solid #f0dfdd;border-radius:7px;background:#fff;color:#a4493d;font-size:20px;line-height:1;cursor:pointer}
+.stockFormActions{display:flex;justify-content:flex-end;margin-top:17px}
+.stockFormActions .primary,.stockOutputToolbar .primary{display:inline-flex;align-items:center;gap:7px}
+.stockReportOutput{padding:18px;page:stockReport}
+.stockOutputToolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+.stockReportPaper{width:100%;max-width:1000px;margin:0 auto;padding:8px;background:#fff}
+.stockPrintTable{width:100%;min-width:820px;margin:0 auto;border-collapse:collapse;table-layout:auto;color:#000;font-family:'Times New Roman',Times,serif;font-size:13px;text-align:center}
+.stockPrintTable th,.stockPrintTable td{border:1px solid #000;padding:6px 5px;vertical-align:middle;text-align:center}
+.stockPrintTable thead tr:nth-child(-n+4) th{font-size:15px;font-weight:700}
+.stockPrintTable th{font-weight:700;white-space:nowrap}
+.stockPrintTable td:nth-child(2){text-align:left}
+.stockAuthorizedStamp{display:flex;flex-direction:column;align-items:flex-end;gap:8px;padding:22px 14% 0 0}
+.stockAuthorizedImage{display:block;max-width:290px;max-height:170px;object-fit:contain}
+.stockAuthorizedImage.signature{max-width:240px;max-height:100px}
+.stockVisuallyHidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@media(max-width:900px){.stockReportFields{grid-template-columns:repeat(2,minmax(0,1fr))}.stockImageOptions{grid-template-columns:1fr}}
+@media(max-width:700px){.stockReportPage{gap:12px}.stockReportFields{grid-template-columns:1fr}.stockReportTabs{margin:0 -13px;padding:10px 13px;background:#fff;border-top:1px solid #e8ebef}.stockEntryColumns{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}.stockEntryColumns span:first-child{grid-column:1/-1}.stockEntryColumns span:last-child{display:none}.stockEntryRow{grid-template-columns:repeat(3,minmax(0,1fr)) 28px;gap:6px}.stockProductSelect{grid-column:1/-1;width:100%}.stockEntryColumns{font-size:8px}.stockEntryRow select,.stockEntryRow input{height:39px;padding:6px 7px;font-size:10px}.stockProductSelect .stockRuntimeName{height:36px}.stockReportPaper{overflow-x:auto}.stockPrintTable{font-size:11px}.stockPrintTable th,.stockPrintTable td{padding:4px 3px}.stockOutputToolbar{align-items:flex-start;flex-direction:column}.stockOutputToolbar .primary,.stockFormActions .primary{width:100%;justify-content:center}.stockReportOutput{padding:13px 10px}}
+@media(max-width:380px){.stockEntryRow{grid-template-columns:repeat(3,minmax(0,1fr)) 25px;gap:4px}.stockEntryRow select,.stockEntryRow input{font-size:10px;padding:5px 4px}.stockListHeading h3{font-size:12px}}
+@media print{@page stockReport{size:A4 landscape;margin:12mm}body{background:#fff!important}.desktopSidebar,.topbar,.mobileBottomNav,.mobileSubNav,.mobileDrawer,.stockReportPage>.intro,.stockReportTabs,.stockReportControls,.stockOutputToolbar{display:none!important}.appShell,.mainArea,.pageContent,.stockReportPage{display:block!important;max-width:none!important;margin:0!important;padding:0!important;border:0!important;box-shadow:none!important}.stockReportOutput{display:block!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;box-shadow:none!important}.stockReportPaper{width:100%!important;max-width:100%!important;margin:0 auto!important;padding:0!important;overflow:visible!important}.stockPrintTable{width:100%!important;min-width:0!important;margin:0 auto!important;font-size:11pt!important;print-color-adjust:exact;-webkit-print-color-adjust:exact}.stockPrintTable th,.stockPrintTable td{padding:4px 5px!important;border:1px solid #000!important;text-align:center!important}.stockPrintTable td:nth-child(2){text-align:left!important}.stockPrintTable thead tr:nth-child(-n+4) th{font-size:13pt!important}.stockAuthorizedStamp{padding:16mm 15% 0 0!important;gap:3mm!important;break-inside:avoid}.stockAuthorizedImage{max-width:70mm;max-height:40mm}.stockAuthorizedImage.signature{max-width:60mm;max-height:24mm}}

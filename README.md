@@ -11,8 +11,10 @@ React + Vite starter for a mobile-first fertilizer price-list management applica
 - Keep permanent monthly price history when a new list is approved.
 - Company-wise deletion is a **hard delete**: delete that company's active prices, all its price history and associated import records. Require an explicit confirmation. Other companies must remain untouched.
 - Google account sign-in is scaffolded with Google Identity Services. Apps Script verifies each Google ID token and checks the AuthorizedUsers allowlist. Configure the OAuth Web Client ID and Apps Script deployment before testing.
-- Main modules: Price List (first implementation), Billing (coming soon), Stock Report (coming soon).
-- Billing is deferred to a later phase.
+- Main modules: Price List, Billing and Stock Report.
+- Billing includes a product master with required name, company, pack size and category (`Fertilizer`, `Pesticide` or `Other`) fields, plus a non-persistent bill-entry form. The form begins with three editable rows, supports adding/removing rows (minimum one), and allows one-time products with manually entered GST-inclusive rates and GST rates.
+- Billing calculation rounds the GST-exclusive unit rate to two decimals, calculates line totals and tax at paise precision, splits CGST/SGST with any remainder paise assigned to SGST, and keeps invoice totals reconciled to the entered GST-inclusive prices. The invoice is held in memory only.
+- Stock reports use distinct technical names from Billing Products filtered by Fertilizer or Pesticide category; product creation requires technical names for these categories, with Fertilizer defaulting to its product name. Runtime technical names can also be added without saving. The printable report uses `AGL NO:CTR/33/ADA/FR/2018/22565` for fertilizer and `PL NO:2128/18` for pesticide. Enter opening balance, receipts and sales to calculate available and closing balances. Optional stamp/signature images are held locally in the browser and included in the category-specific print/PDF layout. Quantities use two decimals; stock entries and reports are not saved.
 - Mobile-first responsive design with desktop sidebar, mobile navigation drawer, bottom module navigation, horizontally scrollable import tables and touch-sized controls.
 
 ## Run locally
@@ -48,7 +50,7 @@ npm run build
 8. Copy the deployed Web App URL into `.env.local` as `VITE_API_URL=...` and the OAuth client ID as `VITE_GOOGLE_CLIENT_ID=...`. Restart Vite after changing `.env.local`.
 9. Run the React app, sign in with the allowlisted account, and test the `authenticate` action before enabling other operations.
 
-**Security notes:** The React app never decides whether an email is authorized. When login is required, Apps Script validates the Google ID token (audience, issuer, expiry and verified email) with Google's tokeninfo endpoint on every API request, then checks the `AuthorizedUsers` sheet. Only ADMIN can sync products or delete price lists. Setting `LOGIN_REQUIRED` to `FALSE` makes read data public; setting `HIDE_IMPORT_APPROVAL_DIRECT_URL` to `FALSE` also allows anyone to approve and replace a company's price list without signing in. These settings expose destructive price-list changes to anyone who can reach the endpoint; USER accounts still cannot approve/replace. The OAuth Client ID is not a secret. Never place a client secret, service-account key or shared API secret in React. For higher-scale production, use a dedicated backend with Google's official token-verification library rather than relying on Apps Script/tokeninfo. Test browser CORS/redirect behaviour with your exact deployment and hosting origin before using real data.
+**Security notes:** The React app never decides whether an email is authorized. When login is required, Apps Script validates the Google ID token (audience, issuer, expiry and verified email) with Google's tokeninfo endpoint on every API request, then checks the `AuthorizedUsers` sheet. Only ADMIN can sync products or delete price lists. Setting `LOGIN_REQUIRED` to `FALSE` makes read data public and allows guest product-master changes; setting `HIDE_IMPORT_APPROVAL_DIRECT_URL` to `FALSE` also allows anyone to approve and replace a company's price list without signing in. These settings expose shared data and write actions to anyone who can reach the endpoint; USER accounts still cannot approve/replace or edit products. The OAuth Client ID is not a secret. Never place a client secret, service-account key or shared API secret in React. For higher-scale production, use a dedicated backend with Google's official token-verification library rather than relying on Apps Script/tokeninfo. Test browser CORS/redirect behaviour with your exact deployment and hosting origin before using real data.
 
 Create `.env.local` in the project root (do not commit it):
 
@@ -57,7 +59,7 @@ VITE_API_URL=https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec
 VITE_GOOGLE_CLIENT_ID=YOUR_WEB_CLIENT_ID.apps.googleusercontent.com
 ```
 
-After changing Apps Script code, create a new deployment version or edit the existing deployment to use the new version. After deploying, run `setupSheets()` once: it creates the `Config` tab, initializes `LOGIN_REQUIRED` and `HIDE_IMPORT_APPROVAL_DIRECT_URL` to `TRUE` if missing, aligns existing tabs to the declared column order without dropping extra columns, and copies legacy `price` values into `priceExclGst` where that field is empty. To allow unauthenticated, read-only access, change the Config row to `LOGIN_REQUIRED | FALSE`. Use `TRUE` (or any value other than `FALSE`) to require sign-in; a missing setting defaults to `TRUE`.
+After changing Apps Script code, create a new deployment version or edit the existing deployment to use the new version. After deploying, run `setupSheets()` once: it creates the `Config` and `BillingProducts` tabs, initializes `LOGIN_REQUIRED` and `HIDE_IMPORT_APPROVAL_DIRECT_URL` to `TRUE` if missing, aligns existing tabs to the declared column order without dropping extra columns, fills missing fertilizer technical names from their product names, and copies legacy `price` values into `priceExclGst` where that field is empty. Existing pesticide products must be edited to add their technical names. To allow unauthenticated access, change the Config row to `LOGIN_REQUIRED | FALSE`. Use `TRUE` (or any value other than `FALSE`) to require sign-in; a missing setting defaults to `TRUE`.
 
 The `Config` tab uses the headers `configKey` and `configValue`. Set `HIDE_IMPORT_APPROVAL_DIRECT_URL | TRUE` to hide Import & Approval from unauthenticated users (default), or `HIDE_IMPORT_APPROVAL_DIRECT_URL | FALSE` to show the page and enable guest approval/replacement. This is intentionally public write access when combined with `LOGIN_REQUIRED | FALSE`. These settings are read from Apps Script before the app renders.
 
@@ -92,6 +94,8 @@ The `Config` tab uses the headers `configKey` and `configValue`. Set `HIDE_IMPOR
 
 ## Suggested spreadsheet tabs
 
-`Config`, `AuthorizedUsers`, `Companies`, `Products`, `CompanyPrices`, `PriceHistory`, `ImportBatches`, `ImportDetails`.
+`Config`, `AuthorizedUsers`, `Companies`, `Products`, `BillingProducts`, `CompanyPrices`, `PriceHistory`, `ImportBatches`, `ImportDetails`.
+
+The `BillingProducts` sheet stores the editable billing product master, including GST-inclusive/exclusive prices and a normalized compound key for product name, company and size. Apps Script checks this key under a script lock to prevent duplicate product entries. Billing form line items and bills are not saved.
 
 Company price lists should be stored as versioned batches. A new approved batch replaces only that company's active list while the prior approved list is copied into permanent history. Hard deletion must remove every row belonging to the selected company from active prices, history and associated import records; do not delete shared product master rows if other companies still reference them.

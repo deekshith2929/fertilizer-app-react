@@ -19,6 +19,11 @@ const TABS = {
   AuthorizedUsers: ['email', 'role', 'status', 'createdAt'],
   Companies: ['companyId', 'companyName', 'active'],
   Products: ['productId', 'technicalName', 'unit'],
+  BillingProducts: [
+    'productId', 'productName', 'technicalName', 'productCompany', 'priceInclGst', 'gst',
+    'priceExclGst', 'hsnCode', 'size', 'category', 'compoundKey',
+    'createdAt', 'updatedAt', 'active'
+  ],
  CompanyPrices: [
    'recordId', 'companyId', 'productId', 'tradeName',
    'packSize', 'packUnit', 'price', 'gst', 'mrp',
@@ -76,6 +81,17 @@ function doPost(e) {
       case 'getProductCatalog':
         data = getProductCatalog_();
         break;
+      case 'listBillingProducts':
+        data = readRows_('BillingProducts').filter(row => row.active === '' || isTrue_(row.active));
+        break;
+      case 'saveBillingProduct':
+        if (user.role === 'GUEST') {
+          if (loginRequired) throw new Error('Guest product updates are disabled while login is required.');
+        } else {
+          requireAdmin_(user);
+        }
+        data = saveBillingProduct_(body.product);
+        break;
       case 'syncMissingProducts':
         requireAdmin_(user);
         data = syncMissingProducts_();
@@ -111,11 +127,27 @@ function setupSheets() {
     ensureSheetSchema_(sheet, TABS[name]);
   });
   ensureConfigDefaults_(ss.getSheetByName('Config'));
+  migrateBillingProductTechnicalNames_(ss.getSheetByName('BillingProducts'));
   migrateLegacyProducts_(ss.getSheetByName('Products'));
   migrateLegacyPrices_(ss.getSheetByName('CompanyPrices'));
   migrateLegacyPrices_(ss.getSheetByName('PriceHistory'));
   Logger.log('Initialized spreadsheet: ' + ss.getUrl());
   Logger.log('Tabs: ' + ss.getSheets().map(s => s.getName()).join(', '));
+}
+
+function migrateBillingProductTechnicalNames_(sheet) {
+  const headers = getHeaders_(sheet, TABS.BillingProducts);
+  const technicalNameIndex = headers.indexOf('technicalName');
+  const productNameIndex = headers.indexOf('productName');
+  const categoryIndex = headers.indexOf('category');
+  if (sheet.getLastRow() < 2) return;
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, headers.length).getValues();
+  rows.forEach((row, index) => {
+    if (String(row[categoryIndex] || '').trim() === 'Fertilizer' &&
+        !String(row[technicalNameIndex] || '').trim()) {
+      sheet.getRange(index + 2, technicalNameIndex + 1).setValue(row[productNameIndex]);
+    }
+  });
 }
 
 function ensureConfigDefaults_(sheet) {
@@ -217,6 +249,100 @@ function authenticateRequest_(idToken) {
 
 function requireAdmin_(user) {
   if (!user || user.role !== 'ADMIN') throw new Error('Administrator permission is required for this action.');
+}
+
+function saveBillingProduct_(input) {
+  if (!input || typeof input !== 'object') throw new Error('Product details are required.');
+  const productName = String(input.productName || '').trim();
+  const category = String(input.category || '').trim();
+  const technicalName = String(input.technicalName || '').trim() ||
+    (category === 'Fertilizer' ? productName : '');
+  const productCompany = String(input.productCompany || '').trim();
+  const size = String(input.size || '').trim();
+  if (!productName || !productCompany || !size || !category) {
+    throw new Error('Product name, product company, pack size and category are required.');
+  }
+  if (['Fertilizer', 'Pesticide', 'Other'].indexOf(category) < 0) {
+    throw new Error('Category must be Fertilizer, Pesticide or Other.');
+  }
+  if ((category === 'Fertilizer' || category === 'Pesticide') && !technicalName) {
+    throw new Error('Technical name is required for fertilizer and pesticide products.');
+  }
+
+  const gst = optionalNonNegativeNumber_(input.gst, 'GST') || 0;
+  if (gst > 100) throw new Error('GST must be between 0 and 100.');
+  let priceInclGst = optionalNonNegativeNumber_(input.priceInclGst, 'Price including GST');
+  let priceExclGst = optionalNonNegativeNumber_(input.priceExclGst, 'Price excluding GST');
+  if (priceInclGst === '' && priceExclGst === '') {
+    throw new Error('Enter a price including GST or excluding GST.');
+  }
+  if (priceInclGst === '' && priceExclGst !== '') {
+    priceInclGst = roundMoney_(priceExclGst * (1 + gst / 100));
+  } else if (priceExclGst === '' && priceInclGst !== '') {
+    priceExclGst = roundMoney_(priceInclGst / (1 + gst / 100));
+  }
+
+  const compoundKey = billingProductKey_(productName, productCompany, size);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName('BillingProducts');
+    if (!sheet) throw new Error('Missing BillingProducts sheet. Run setupSheets() first.');
+    const headers = getHeaders_(sheet, TABS.BillingProducts);
+    const rows = readRows_('BillingProducts');
+    const productId = String(input.productId || '').trim();
+    const duplicate = rows.find(row =>
+      String(row.compoundKey || billingProductKey_(row.productName, row.productCompany, row.size)) === compoundKey &&
+      String(row.productId) !== productId &&
+      (row.active === '' || isTrue_(row.active))
+    );
+    if (duplicate) {
+      throw new Error('A product with this name, company and size already exists. Edit the existing product instead.');
+    }
+
+    const now = new Date().toISOString();
+    const existingIndex = productId
+      ? rows.findIndex(row => String(row.productId) === productId)
+      : -1;
+    if (productId && existingIndex < 0) throw new Error('The product being edited no longer exists. Reload the product list.');
+    const existing = existingIndex >= 0 ? rows[existingIndex] : null;
+    const savedId = productId || Utilities.getUuid();
+    const values = {
+      ...(existing || {}),
+      productId: savedId,
+      productName: productName,
+      technicalName: technicalName,
+      productCompany: productCompany,
+      priceInclGst: priceInclGst,
+      gst: gst,
+      priceExclGst: priceExclGst,
+      hsnCode: String(input.hsnCode || '').trim(),
+      size: size,
+      category: category,
+      compoundKey: compoundKey,
+      createdAt: existing ? existing.createdAt : now,
+      updatedAt: now,
+      active: true
+    };
+    if (existingIndex >= 0) {
+      const sheetRow = existingIndex + 2;
+      sheet.getRange(sheetRow, 1, 1, headers.length).setValues([rowFromValues_(headers, values)]);
+    } else {
+      appendRows_(sheet, headers, [values]);
+    }
+    return { productId: savedId };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function billingProductKey_(productName, productCompany, size) {
+  return JSON.stringify([productName, productCompany, size]
+    .map(value => String(value || '').trim().replace(/\s+/g, ' ').toLowerCase()));
+}
+
+function roundMoney_(value) {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
 function replaceCompanyPrices_(body) {

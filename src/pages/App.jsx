@@ -9,6 +9,8 @@ import Fuse from 'fuse.js';
 import { downloadImportTemplate, parseFiles } from '../lib/importer.js';
 import { loadProductCatalog } from '../lib/catalog.js';
 import { apiRequest, isGuestMode, isImportApprovalDirectUrlHidden } from '../lib/api.js';
+import BillingPage from './Billing.jsx';
+import StockReportPage from './StockReport.jsx';
 
 const priceNav = [
   ['Overview', LayoutDashboard], ['Companies', Building2], ['Product catalogue', Package],
@@ -238,8 +240,8 @@ export default function App() {
       <Brand />
       <div className="navLabel">WORKSPACE</div>
       <button className={`moduleNav ${module === 'Price List' ? 'active' : ''}`} onClick={() => chooseModule('Price List')}><GitCompareArrows size={18}/><span>Price List</span></button>
-      <button className={`moduleNav ${module === 'Billing' ? 'active' : ''}`} onClick={() => chooseModule('Billing')}><Receipt size={18}/><span>Billing</span><em>SOON</em></button>
-      <button className={`moduleNav ${module === 'Stock Report' ? 'active' : ''}`} onClick={() => chooseModule('Stock Report')}><ClipboardList size={18}/><span>Stock Report</span><em>SOON</em></button>
+      <button className={`moduleNav ${module === 'Billing' ? 'active' : ''}`} onClick={() => chooseModule('Billing')}><Receipt size={18}/><span>Billing</span></button>
+      <button className={`moduleNav ${module === 'Stock Report' ? 'active' : ''}`} onClick={() => chooseModule('Stock Report')}><ClipboardList size={18}/><span>Stock Report</span></button>
       {module === 'Price List' && <div className="subNav">{priceNav.filter(([label]) => !hideImportApproval || label !== 'Import & approval').map(([label, Icon]) => <button key={label} className={`navItem ${active === label ? 'selected' : ''}`} onClick={() => setActive(label)}><Icon size={17}/>{label}</button>)}</div>}
       <div className="sidebarBottom"><Settings size={16}/> Settings <span className="version">v0.2 starter</span></div>
     </aside>
@@ -254,8 +256,8 @@ export default function App() {
       {menuOpen && <div className="mobileDrawer">
         <div className="drawerTitle">Modules</div>
         <button className={module === 'Price List' ? 'drawerActive' : ''} onClick={() => chooseModule('Price List')}><GitCompareArrows/> Price List</button>
-        <button className={module === 'Billing' ? 'drawerActive' : ''} onClick={() => chooseModule('Billing')}><Receipt/> Billing <em>Coming soon</em></button>
-        <button className={module === 'Stock Report' ? 'drawerActive' : ''} onClick={() => chooseModule('Stock Report')}><ClipboardList/> Stock Report <em>Coming soon</em></button>
+        <button className={module === 'Billing' ? 'drawerActive' : ''} onClick={() => chooseModule('Billing')}><Receipt/> Billing</button>
+        <button className={module === 'Stock Report' ? 'drawerActive' : ''} onClick={() => chooseModule('Stock Report')}><ClipboardList/> Stock Report</button>
         {module === 'Price List' && <><div className="drawerTitle">Price List pages</div>{priceNav.filter(([label]) => !hideImportApproval || label !== 'Import & approval').map(([label, Icon]) => <button key={label} className={active === label ? 'drawerActive' : ''} onClick={() => {setActive(label);setMenuOpen(false);}}><Icon/> {label}</button>)}</>}
       </div>}
 
@@ -326,7 +328,7 @@ export default function App() {
           companies={companies}
           loading={companiesLoading || pageDataLoading}
           error={companiesError || pageDataError}
-        /> : module === 'Price List' ? <Placeholder title={active} description={placeholderDescription(active)} onBack={() => setActive(hideImportApproval ? 'Overview' : 'Import & approval')} /> : <Placeholder title={module} description={module === 'Billing' ? 'Billing functionality is planned for a later phase. It will use the approved latest company prices.' : 'Monthly stock reporting is planned for a later phase, including opening stock, purchases, date-wise sales and closing stock.'} comingSoon onBack={() => chooseModule('Price List')} />}
+        /> : module === 'Billing' ? <BillingPage /> : module === 'Stock Report' ? <StockReportPage /> : module === 'Price List' ? <Placeholder title={active} description={placeholderDescription(active)} onBack={() => setActive(hideImportApproval ? 'Overview' : 'Import & approval')} /> : <Placeholder title={module} description="This workspace will be available here." onBack={() => chooseModule('Price List')} />}
       </section>
 
       <nav className="mobileBottomNav" aria-label="Main modules">
