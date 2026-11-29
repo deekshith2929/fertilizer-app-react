@@ -8,6 +8,7 @@ import {
 import Fuse from 'fuse.js';
 import { downloadImportTemplate, parseFiles } from '../lib/importer.js';
 import { loadProductCatalog } from '../lib/catalog.js';
+import { analyzeIntelligentPriceSearch } from '../lib/price-comparison.js';
 import { apiRequest, isGuestMode, isImportApprovalDirectUrlHidden } from '../lib/api.js';
 import BillingPage from './Billing.jsx';
 import StockReportPage from './StockReport.jsx';
@@ -44,6 +45,8 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState('');
   const [packFilter, setPackFilter] = useState('');
+  const [intelligentStrictSearch, setIntelligentStrictSearch] = useState(false);
+  const [confirmedSpellingMatches, setConfirmedSpellingMatches] = useState([]);
   const [reviewFilter, setReviewFilter] = useState('all');
   const [notice, setNotice] = useState('');
   const activeCompanies = companies.filter(c => c.active === true || String(c.active).toUpperCase() === 'TRUE');
@@ -61,7 +64,23 @@ export default function App() {
     keys: ['technicalName', 'unit', 'tradeNames', 'prices.tradeName', 'prices.companyName'],
     threshold: 0.35
   }), [catalogItems]);
-  const shownCatalog = query ? catalogFuse.search(query).map(result => result.item) : catalogItems;
+  const intelligentSearchResult = useMemo(() => (
+    active === 'Price comparison' && intelligentStrictSearch && query
+      ? analyzeIntelligentPriceSearch(catalogItems, query, {
+        confirmedProductIds: confirmedSpellingMatches
+          .filter(match => match.query === query)
+          .map(match => match.productId)
+      })
+      : null
+  ), [active, catalogItems, confirmedSpellingMatches, intelligentStrictSearch, query]);
+  const shownCatalog = intelligentSearchResult
+    ? intelligentSearchResult.matches.map(result => result.product)
+    : query ? catalogFuse.search(query).map(result => result.item) : catalogItems;
+  const possibleProductMatches = intelligentSearchResult
+    ? intelligentSearchResult.suggestions
+      .filter(result => result.product.productId && (!packFilter || result.product.prices.some(price => packKey(price) === packFilter)))
+      .map(result => ({ ...result.product, similarity: result.score }))
+    : [];
   const searchedComparisonRows = shownCatalog.flatMap(product => product.prices.map(price => ({ ...product, ...price })));
   const packOptions = Array.from(new Map(searchedComparisonRows.map(row => {
     const key = packKey(row);
@@ -141,6 +160,7 @@ export default function App() {
       if (!Number.isInteger(result?.created) || !Number.isInteger(result?.updated)) {
         throw new Error('The deployed Apps Script did not confirm Product sync. Deploy the latest apps-script/Code.gs version.');
       }
+
       setCatalogNotice(`Product sheet sync complete: ${result.created} created, ${result.updated} updated.`);
       const catalog = await loadProductCatalog(apiRequest);
       setCatalogItems(catalog.items);
@@ -151,6 +171,14 @@ export default function App() {
     } finally {
       setCatalogLoading(false);
     }
+  }
+
+  function confirmPossibleProductMatch(product) {
+    setConfirmedSpellingMatches(current => [
+      ...current.filter(match => match.query !== query || match.productId !== product.productId),
+      { query, productId: product.productId }
+    ]);
+    setCatalogNotice(`Included ${product.technicalName} for this search only. This confirmation is not saved.`);
   }
 
   async function deleteCompanyPriceList(targetCompany) {
@@ -302,6 +330,10 @@ export default function App() {
           rows={comparisonRows}
           query={query}
           onQueryChange={setQuery}
+          strictSearch={intelligentStrictSearch}
+          onStrictSearchChange={setIntelligentStrictSearch}
+          possibleMatches={possibleProductMatches}
+          onConfirmMatch={confirmPossibleProductMatch}
           packOptions={packOptions}
           packFilter={packFilter}
           onPackFilterChange={setPackFilter}
@@ -448,21 +480,47 @@ function escapeHtml(value) {
   })[character]);
 }
 
-function PriceComparison({ rows, query, onQueryChange, packOptions, packFilter, onPackFilterChange, loading, error, notice }) {
+function PriceComparison({ rows, query, onQueryChange, strictSearch, onStrictSearchChange, possibleMatches, onConfirmMatch, packOptions, packFilter, onPackFilterChange, loading, error, notice }) {
   const [exportError, setExportError] = useState('');
   const [mobileLayout, setMobileLayout] = useState('grid');
   const [expandedComments, setExpandedComments] = useState([]);
+  const [sort, setSort] = useState({ key: '', direction: 'asc' });
   const searchInputRef = useRef(null);
-  const columns = [
-    ['Product', row => row.tradeName || row.tradeNames.join(', ') || ''],
-    ['Technical Name', row => row.technicalName || ''],
-    ['Company', row => row.companyName || ''],
-    ['Pack', row => formatPack(row) === 'Pack not specified' ? '' : formatPack(row)],
-    ['Price Incl GST', row => row.priceInclGst ?? ''],
-    ['GST %', row => row.gst ?? ''],
-    ['MRP', row => row.mrp ?? '']
-  ];
-  const exportColumns = [...columns, ['Comments', row => row.comments || '']];
+  const columns = useMemo(() => [
+    ['Product', 'product', row => row.tradeName || (row.tradeNames || []).join(', ') || ''],
+    ['Technical Name', 'technicalName', row => row.technicalName || ''],
+    ['Company', 'company', row => row.companyName || ''],
+    ['Pack', 'pack', row => formatPack(row) === 'Pack not specified' ? '' : formatPack(row)],
+    ['Price Incl GST', 'priceInclGst', row => row.priceInclGst ?? ''],
+    ['GST %', 'gst', row => row.gst ?? ''],
+    ['MRP', 'mrp', row => row.mrp ?? '']
+  ], []);
+  const exportColumns = [...columns.map(([label, , getValue]) => [label, getValue]), ['Comments', row => row.comments || '']];
+  const sortedRows = useMemo(() => {
+    if (!sort.key) return rows;
+    const column = columns.find(([, key]) => key === sort.key);
+    if (!column) return rows;
+    const [, key, getValue] = column;
+    const numeric = ['priceInclGst', 'gst', 'mrp'].includes(key);
+    return [...rows].sort((a, b) => {
+      const left = getValue(a);
+      const right = getValue(b);
+      const leftEmpty = left === '' || left === null || left === undefined;
+      const rightEmpty = right === '' || right === null || right === undefined;
+      if (leftEmpty || rightEmpty) return leftEmpty === rightEmpty ? 0 : leftEmpty ? 1 : -1;
+      const result = numeric
+        ? Number(left) - Number(right)
+        : String(left).localeCompare(String(right), undefined, { sensitivity: 'base', numeric: true });
+      return sort.direction === 'asc' ? result : -result;
+    });
+  }, [columns, rows, sort]);
+
+  function toggleSort(key) {
+    setSort(current => ({
+      key,
+      direction: current.key === key && current.direction === 'asc' ? 'desc' : 'asc'
+    }));
+  }
 
   function toggleComments(recordId) {
     setExpandedComments(current => current.includes(recordId)
@@ -481,7 +539,7 @@ function PriceComparison({ rows, query, onQueryChange, packOptions, packFilter, 
       setExportError('');
       const worksheet = XLSX.utils.aoa_to_sheet([
         exportColumns.map(([label]) => label),
-        ...rows.map(row => exportColumns.map(([, getValue]) => getValue(row)))
+        ...sortedRows.map(row => exportColumns.map(([, getValue]) => getValue(row)))
       ]);
       worksheet['!cols'] = [22, 38, 22, 14, 16, 10, 14, 36].map(wch => ({ wch }));
       const workbook = XLSX.utils.book_new();
@@ -499,7 +557,7 @@ function PriceComparison({ rows, query, onQueryChange, packOptions, packFilter, 
       printWindow = window.open('', '_blank');
       if (!printWindow) throw new Error('Allow pop-ups to print or save this report as PDF.');
       const head = exportColumns.map(([label]) => `<th>${escapeHtml(label)}</th>`).join('');
-      const body = rows.map(row => `<tr>${exportColumns.map(([, getValue]) =>
+      const body = sortedRows.map(row => `<tr>${exportColumns.map(([, getValue]) =>
         `<td>${escapeHtml(getValue(row))}</td>`
       ).join('')}</tr>`).join('');
       const selectedPack = packOptions.find(option => option.key === packFilter)?.label || 'All packs';
@@ -509,7 +567,7 @@ function PriceComparison({ rows, query, onQueryChange, packOptions, packFilter, 
         table{width:100%;border-collapse:collapse;table-layout:auto}th,td{border:1px solid #dfe4e9;padding:6px 7px;text-align:left;overflow-wrap:anywhere}
         th{background:#f1f4f6;font-size:9px;text-transform:uppercase}td{font-size:9px}
         tr{break-inside:avoid}thead{display:table-header-group}
-      </style></head><body><h1>Price comparison</h1><p>Search: ${escapeHtml(query || 'All products')} · Pack: ${escapeHtml(selectedPack)} · ${rows.length} prices · Generated ${escapeHtml(new Date().toLocaleString())}</p><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table><script>window.addEventListener('load',function(){window.focus();window.print();});</script></body></html>`);
+      </style></head><body><h1>Price comparison</h1><p>Search: ${escapeHtml(query || 'All products')} · Pack: ${escapeHtml(selectedPack)} · ${sortedRows.length} prices · Generated ${escapeHtml(new Date().toLocaleString())}</p><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table><script>window.addEventListener('load',function(){window.focus();window.print();});</script></body></html>`);
       printWindow.document.close();
     } catch (error) {
       if (printWindow && !printWindow.closed) printWindow.close();
@@ -519,20 +577,21 @@ function PriceComparison({ rows, query, onQueryChange, packOptions, packFilter, 
 
   return <div className="catalogPage">
     <div className="intro"><div><div className="sectionKicker">LIVE PRICING</div><h2>Price comparison</h2><p>Search saved product names, technical names and companies to compare the latest prices.</p></div></div>
-    <div className="catalogToolbar comparisonToolbar"><label className="search"><Search size={16}/><input ref={searchInputRef} aria-label="Search price comparisons" placeholder="Search products or company..." value={query} onChange={event => onQueryChange(event.target.value)}/></label><label className="packFilter"><span>PACK</span><select className="select" aria-label="Filter by pack" value={packFilter} onChange={event => onPackFilterChange(event.target.value)}><option value="">All packs</option>{packOptions.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}</select></label><div className="comparisonActions"><button type="button" className="secondary" disabled={!rows.length} onClick={exportExcel}><FileSpreadsheet size={15}/>Export Excel</button><button type="button" className="secondary" disabled={!rows.length} onClick={exportPdf}><FileText size={15}/>Export PDF</button></div><span className="countPill">{rows.length} prices</span></div>
+    <div className="catalogToolbar comparisonToolbar"><label className="search"><Search size={16}/><input ref={searchInputRef} aria-label="Search price comparisons" placeholder="Search products or company..." value={query} onChange={event => onQueryChange(event.target.value)}/></label><label className="strictSearchToggle" title="Matches similar technical names only when composition and formulation agree. Medium-confidence matches need your confirmation."><input type="checkbox" checked={strictSearch} onChange={event => onStrictSearchChange(event.target.checked)}/><span>Intelligent strict search</span></label><label className="packFilter"><span>PACK</span><select className="select" aria-label="Filter by pack" value={packFilter} onChange={event => onPackFilterChange(event.target.value)}><option value="">All packs</option>{packOptions.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}</select></label><div className="comparisonActions"><button type="button" className="secondary" disabled={!rows.length} onClick={exportExcel}><FileSpreadsheet size={15}/>Export Excel</button><button type="button" className="secondary" disabled={!rows.length} onClick={exportPdf}><FileText size={15}/>Export PDF</button></div><span className="countPill">{rows.length} prices</span></div>
     <div className="mobileViewToggle" role="group" aria-label="Choose price comparison layout"><button type="button" className={mobileLayout === 'grid' ? 'selected' : ''} aria-pressed={mobileLayout === 'grid'} onClick={() => setMobileLayout('grid')}>Grid view</button><button type="button" className={mobileLayout === 'normal' ? 'selected' : ''} aria-pressed={mobileLayout === 'normal'} onClick={() => setMobileLayout('normal')}>Normal view</button></div>
     {exportError && <p className="error" role="alert">{exportError}</p>}
     {error && <p className="error" role="alert">{error}</p>}
     {notice && <p className="notice" role="status">{notice}</p>}
+    {strictSearch && possibleMatches.length > 0 && <section className="possibleMatches" aria-label="Possible technical-name matches"><div><b>Possible spelling matches</b><p>These are not included automatically. Confirm only if the technical product is the same. Confirmation applies to this search only and is never saved.</p></div>{possibleMatches.map(product => <article key={product.productId}><div><strong>{product.technicalName}</strong><span>{product.unit || 'Unit not specified'} · {Math.round(product.similarity * 100)}% name similarity</span></div><button type="button" className="secondary" onClick={() => onConfirmMatch(product)}>Use this match for this search</button></article>)}</section>}
     {loading && <p className="catalogState">Loading active prices…</p>}
     {!loading && !error && !rows.length && <p className="catalogState">No active prices match this search and pack filter.</p>}
     {!loading && rows.length > 0 && <div className={`tableWrap catalogTableWrap comparisonTableWrap ${mobileLayout}View`}>
-      <table className="dataTable comparisonTable"><thead><tr>{columns.map(([label]) => <th key={label}>{label === 'Technical Name' ? 'TECHNICAL NAME' : label.toUpperCase()}</th>)}<th>COMMENTS</th></tr></thead><tbody>{rows.map((row, index) => {
+      <table className="dataTable comparisonTable"><thead><tr>{columns.map(([label, key]) => <th key={key} aria-sort={sort.key === key ? sort.direction === 'asc' ? 'ascending' : 'descending' : 'none'}><button type="button" className="comparisonSortButton" onClick={() => toggleSort(key)}>{label === 'Technical Name' ? 'TECHNICAL NAME' : label.toUpperCase()}<span aria-hidden="true">{sort.key === key ? sort.direction === 'asc' ? '▲' : '▼' : '↕'}</span></button></th>)}<th>COMMENTS</th></tr></thead><tbody>{sortedRows.map((row, index) => {
         const recordId = row.recordId || `${row.productId}-${index}`;
         const commentsOpen = expandedComments.includes(recordId);
-        return <tr key={recordId}>{columns.map(([label, getValue]) => <td key={label} data-label={label}>{getValue(row) || '—'}</td>)}<td className="commentsCell" data-label="Comments"><button type="button" className="commentsToggle" aria-expanded={commentsOpen} onClick={() => toggleComments(recordId)}>{commentsOpen ? 'Hide comments' : 'Comments'}</button>{!commentsOpen && row.technicalName && <button type="button" className="commentsSearchToggle" aria-label={`Search by technical name ${row.technicalName}`} title={`Search ${row.technicalName}`} onClick={() => searchTechnicalName(row.technicalName)}><Search size={12}/><span>Find</span></button>}{commentsOpen && <span className="commentsText">{row.comments || 'No comments for this price.'}</span>}</td></tr>;
+        return <tr key={recordId}>{columns.map(([label, , getValue]) => <td key={label} data-label={label}>{getValue(row) || '—'}</td>)}<td className="commentsCell" data-label="Comments"><button type="button" className="commentsToggle" aria-expanded={commentsOpen} onClick={() => toggleComments(recordId)}>{commentsOpen ? 'Hide comments' : 'Comments'}</button>{!commentsOpen && row.technicalName && <button type="button" className="commentsSearchToggle" aria-label={`Search by technical name ${row.technicalName}`} title={`Search ${row.technicalName}`} onClick={() => searchTechnicalName(row.technicalName)}><Search size={12}/><span>Find</span></button>}{commentsOpen && <span className="commentsText">{row.comments || 'No comments for this price.'}</span>}</td></tr>;
       })}</tbody></table>
-      <div className="comparisonCompactList">{rows.map((row, index) => {
+      <div className="comparisonCompactList">{sortedRows.map((row, index) => {
         const recordId = row.recordId || `${row.productId}-${index}`;
         const commentsOpen = expandedComments.includes(recordId);
         const productName = row.tradeName || row.tradeNames.join(', ') || '—';
